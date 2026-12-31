@@ -12,7 +12,9 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+// Modified 2026-12-31 for optional 2v2 team play.
 
+import { focus, seats, withTeam } from "../game/duo";
 import {
   type ActionInfo,
   DisposeEventArg,
@@ -184,6 +186,63 @@ export class SkillResolver {
       return;
     }
 
+    if (this.state.players[0].duo && this.mode === "normal") {
+      for (const who of [
+        this.state.currentTurn,
+        flip(this.state.currentTurn),
+      ]) {
+        const p = () => this.state.players[who];
+        if (p().defeatedSwitching) {
+          continue;
+        }
+        const original = p().duo!.seat;
+        this.mutate({
+          type: "setPlayerFlag",
+          who,
+          flagName: "defeatedSwitching",
+          value: true,
+        });
+        for (const seat of seats) {
+          const projected = focus(p(), seat);
+          const live = projected.characters.filter((c) => c.variables.alive);
+          if (
+            !live.length ||
+            live.some((c) => c.id === projected.activeCharacterId)
+          ) {
+            continue;
+          }
+          this.mutator.projectDuo(withTeam(this.state, who, projected));
+          const candidates = live.filter(
+            (c) =>
+              live.length === 1 ||
+              c.id !== projected.duo!.other.activeCharacterId,
+          );
+          const id =
+            candidates.length === 1
+              ? candidates[0].id
+              : await this.mutator.config.howToChooseActive!(
+                  who,
+                  candidates.map((c) => c.id),
+                );
+          const to = candidates.find((c) => c.id === id)!;
+          if (live.length === 1) {
+            this.mutate({ type: "switchActive", who, value: to });
+          } else {
+            await this.imOps.switchActive(who, to);
+          }
+        }
+        this.mutator.projectDuo(
+          withTeam(this.state, who, focus(p(), original)),
+        );
+        this.mutate({
+          type: "setPlayerFlag",
+          who,
+          flagName: "defeatedSwitching",
+          value: false,
+        });
+      }
+      return;
+    }
     const savedSwitchingFlags = this.state.players.map(
       (p) => p.defeatedSwitching,
     );

@@ -13,7 +13,9 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+// Modified 2026-12-31 for optional 2v2 team play.
 
+import { hand, neighbors } from "../game/duo";
 import {
   Aura,
   DamageType,
@@ -340,14 +342,22 @@ export class SkillContext<Meta extends SkillContextMeta> {
     return this.mutator.state;
   }
   get player(): ApplyReactive<Meta, PlayerState> {
-    return this.state.players[this.self.who];
+    return applyReactive(this, this.getRawPlayer("my"));
   }
   get oppPlayer(): ApplyReactive<Meta, PlayerState> {
-    return this.state.players[flip(this.self.who)];
+    return applyReactive(this, this.getRawPlayer("opp"));
   }
   private getRawPlayer(where: "my" | "opp"): PlayerState {
     const who = where === "my" ? this.self.who : flip(this.self.who);
-    return this.rawState.players[who];
+    const p = this.rawState.players[who];
+    if (!p.duo) {
+      return p;
+    }
+    const auto =
+      this.rawState.phase === "roll" ||
+      this.rawState.phase === "end" ||
+      this.skillInfo.definition.triggerOn === "onActionPhase";
+    return { ...p, hands: hand(p, auto ? 0 : p.duo.seat) };
   }
 
   get roundNumber(): number {
@@ -794,7 +804,23 @@ export class SkillContext<Meta extends SkillContextMeta> {
     if (type === DamageType.Heal) {
       return this.heal(value, target);
     }
-    const targets = this.queryCoerceToCharacters(target);
+    let targets = this.queryCoerceToCharacters(target);
+    if (targets.length > 1 && this.rawState.players[0].duo) {
+      const p = this.rawState.players[targets[0].who];
+      const center =
+        this.fromReaction !== null && "target" in this.eventArg
+          ? (this.eventArg.target as { id: number }).id
+          : p.activeCharacterId;
+      if (
+        this.fromReaction !== null ||
+        (type === DamageType.Piercing && !targets.some((t) => t.id === center))
+      ) {
+        const ids = neighbors(p, center);
+        targets = targets
+          .filter((t) => ids.includes(t.id))
+          .sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+      }
+    }
     for (const target of targets) {
       const { aura } = target.variables;
       this.ops.damage({
@@ -1332,7 +1358,9 @@ export class SkillContext<Meta extends SkillContextMeta> {
     count: number,
     option: GenerateDiceOption = {},
   ) {
-    const maxCount = this.state.config.maxDiceCount - this.player.dice.length;
+    const maxCount =
+      this.state.config.maxDiceCount -
+      (this.player.duo?.common.length ?? this.player.dice.length);
     const {
       randomIncludeOmni = this.state.config.randomElementIncludesOmni,
       randomAllowDuplicate = false,
@@ -1397,7 +1425,9 @@ export class SkillContext<Meta extends SkillContextMeta> {
     if (typeof cardDef === "undefined") {
       throw new GiTcgDataError(`Unknown card definition id ${cardId}`);
     }
-    if (player.hands.length >= this.state.config.maxHandsCount) {
+    if (
+      hand(this.rawState.players[who]).length >= this.state.config.maxHandsCount
+    ) {
       this.mutator.log(
         DetailLogType.Other,
         `Cannot create hand card [${cardDef.type}:${cardId}] because player's hand is full`,
@@ -1420,6 +1450,19 @@ export class SkillContext<Meta extends SkillContextMeta> {
     optOrCard?: DrawCardsOpt | PlainEntityState,
     ...cards: PlainEntityState[]
   ): RxEntityState<Meta, TypingInfoBase<EntityType>>[] {
+    const area = this.rawState.players[0].duo
+      ? this._getEntityArea(this.self.id)
+      : undefined;
+    const p = this.rawState.players[this.self.who];
+    const duoOwner =
+      area?.type === "supports" || area?.type === "summons"
+        ? ("shared" as const)
+        : area?.type === "characters" &&
+            p.duo &&
+            area.characterId !== p.activeCharacterId &&
+            area.characterId === p.duo.other.activeCharacterId
+          ? flip(p.duo.seat)
+          : undefined;
     if (typeof countOrCard !== "number") {
       const cardList: PlainEntityState[] = [countOrCard];
       if (typeof optOrCard !== "undefined") {
@@ -1447,6 +1490,7 @@ export class SkillContext<Meta extends SkillContextMeta> {
           target: { who: area.who, type: "hands", cardId: cardState.id },
           value: cardState,
           reason: "draw",
+          duoOwner,
         });
       }
       return cardList.map((card) => this.get(card));
@@ -1473,7 +1517,7 @@ export class SkillContext<Meta extends SkillContextMeta> {
       withDefinition === null
     ) {
       // 如果没有限定，则从牌堆顶部摸牌
-      const cards = this.ops.drawCards(who, countOrCard);
+      const cards = this.ops.drawCards(who, countOrCard, duoOwner);
       drawnCards.push(...cards);
     } else {
       const check = (card: PlainEntityState) =>
@@ -1499,6 +1543,7 @@ export class SkillContext<Meta extends SkillContextMeta> {
           target: { who, type: "hands", cardId: chosen.id },
           value: chosen,
           reason: "draw",
+          duoOwner,
         });
       }
     }
@@ -1605,6 +1650,14 @@ export class SkillContext<Meta extends SkillContextMeta> {
       const card = this.get(c);
       const cardState = card.latest();
       const area = card.area;
+      const duo = this.rawState.players[area.who].duo;
+      if (
+        area.type === "hands" &&
+        duo &&
+        duo.owners[cardState.id] !== duo.seat
+      ) {
+        continue;
+      }
       if (area.type !== "hands" && area.type !== "pile") {
         throw new GiTcgDataError(
           `Cannot discard card ${stringifyState(card)} from player ${

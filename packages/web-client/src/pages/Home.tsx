@@ -12,6 +12,7 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
+// Modified 2026-12-31 for optional 2v2 team play.
 
 import { paths } from "../router";
 import {
@@ -135,7 +136,16 @@ export default function Home() {
 
   return (
     <Layout>
-      <div class="container mx-auto h-full px-2">
+      <div class="container mx-auto h-full px-2 flex flex-col">
+        <div class="flex justify-end mb-3 flex-shrink-0">
+          <a
+            class="flex items-center gap-2 rounded-full bg-teal-800 hover:bg-teal-700 px-5 py-2 text-white font-bold"
+            href={`${import.meta.env.BASE_URL}api/duo`}
+          >
+            <span class="i-mdi-sword-cross text-xl" aria-hidden="true" />
+            2v2 对战
+          </a>
+        </div>
         <Switch>
           <Match when={userLoading()}>
             <div class="text-gray-500">{t("loadingNow")}</div>
@@ -156,7 +166,7 @@ export default function Home() {
             </div>
           </Match>
           <Match when={isLogin()}>
-            <div class="flex flex-col h-full min-h-0">
+            <div class="flex flex-col flex-1 min-h-0">
               <div class="flex-shrink-0 mb-8">
                 <h2 class="text-3xl font-light">
                   {t("welcomeUser", {

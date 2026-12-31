@@ -12,6 +12,7 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+// Modified 2026-12-31 for optional 2v2 team play.
 
 import type {
   AnyState,
@@ -539,7 +540,13 @@ class QueryRunner {
           Record<EntityArea["type"], EntityFilter>
         > = {
           characters: (entry) => entry.state.definition.type === "character",
-          hands: (entry) => entry.state.definition.type !== "attachment",
+          hands: (entry) => {
+            const duo = this.state.players[entry.area.who].duo;
+            return (
+              entry.state.definition.type !== "attachment" &&
+              (!duo || duo.owners[entry.state.id] === duo.seat)
+            );
+          },
           pile: (entry) => entry.state.definition.type !== "attachment",
         };
         const typeFilter =

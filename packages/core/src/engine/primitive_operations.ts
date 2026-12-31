@@ -12,7 +12,9 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+// Modified 2026-12-31 for optional 2v2 team play.
 
+import { hand, type Seat } from "../game/duo";
 import {
   DamageType,
   DiceType,
@@ -389,6 +391,10 @@ export class PrimitiveOperations {
           oldValue: 0,
           state: targetState,
           varName: "alive",
+          duoReviver:
+            opt.via.definition.triggerOn === "initiative"
+              ? this.state.players[this.state.currentTurn].duo?.seat
+              : undefined,
           value: 1,
           direction: "increase",
         });
@@ -555,7 +561,12 @@ export class PrimitiveOperations {
       return;
     }
     if (
-      this.state.players[who].hands.length > this.state.config.maxHandsCount
+      hand(
+        this.state.players[who],
+        payload.type === "moveEntity"
+          ? this.state.players[who].duo?.owners[payload.value.id]
+          : undefined,
+      ).length > this.state.config.maxHandsCount
     ) {
       this.mutator.mutate({
         type: "removeEntity",
@@ -569,7 +580,7 @@ export class PrimitiveOperations {
     }
   }
 
-  drawCards(who: 0 | 1, count: number) {
+  drawCards(who: 0 | 1, count: number, duoOwner?: Seat | "shared") {
     const cards: EntityState[] = [];
     for (let i = 0; i < count; i++) {
       const card = this.state.players[who].pile[0];
@@ -583,6 +594,7 @@ export class PrimitiveOperations {
         target: { who, type: "hands", cardId: 0 },
         value: card,
         reason: "draw",
+        duoOwner,
       });
     }
     return cards;
@@ -1083,6 +1095,9 @@ export class PrimitiveOperations {
     });
     const fromReaction = opt.fromReaction ?? null;
     const switchInfo: SwitchActiveInfo = {
+      duoSwap:
+        !!from &&
+        this.state.players[who].duo?.other.activeCharacterId === from.id,
       type: "switchActive",
       who,
       from,
@@ -1127,7 +1142,10 @@ export class PrimitiveOperations {
     }
     for (let i = 0; i < times; i++) {
       const oldDice = [...this.state.players[who].dice];
-      const diceToReroll: readonly number[] = await howToReroll(who);
+      const selection = await howToReroll(who);
+      const diceToReroll = Array.isArray(selection)
+        ? selection
+        : selection.dice;
       if (diceToReroll.length === 0) {
         return;
       }
@@ -1141,13 +1159,25 @@ export class PrimitiveOperations {
         }
         oldDice.splice(index, 1);
       }
+      const rolled = this.mutator.randomDice(diceToReroll.length);
+      // Assign a fresh die to every selected slot, even for matching colors.
+      const common = this.state.players[who].duo?.common;
+      const duoCommon = common ? [...common] : undefined;
+      if (duoCommon && !Array.isArray(selection)) {
+        for (const die of selection.shared) {
+          const i = duoCommon.indexOf(die);
+          if (i < 0) {
+            throw new GiTcgIoError(who, "Invalid shared die");
+          }
+          duoCommon.splice(i, 1);
+        }
+        duoCommon.push(...rolled.slice(0, selection.shared.length));
+      }
       this.mutator.mutate({
         type: "resetDice",
         who,
-        value: sortDice(this.state.players[who], [
-          ...oldDice,
-          ...this.mutator.randomDice(diceToReroll.length),
-        ]),
+        value: sortDice(this.state.players[who], [...oldDice, ...rolled]),
+        duoCommon,
         reason: "roll",
       });
       this.mutator.notify();

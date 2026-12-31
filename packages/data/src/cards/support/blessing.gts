@@ -12,6 +12,7 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+// Modified 2026-12-31 for optional 2v2 team play.
 
 import {
   $,
@@ -734,8 +735,15 @@ define support {
   on switchActive {
     listenTo all;
     when :( !:e.switchInfo.to.isMine() );
-    :damage(DamageType.Piercing, :variables.damageValue);
-    :variables.damageValue += 1;
+    if (:player.duo) {
+      :damage(DamageType.Piercing, 1, $.id(:e.switchInfo.to.id));
+      if (:e.switchInfo.duoSwap && :e.switchInfo.from) {
+        :damage(DamageType.Piercing, 1, $.id(:e.switchInfo.from.id));
+      }
+    } else {
+      :damage(DamageType.Piercing, :variables.damageValue);
+      :variables.damageValue += 1;
+    }
   };
   on roundEnd {
     :variables.damageValue = 1;

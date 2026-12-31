@@ -12,7 +12,9 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+// Modified 2026-12-31 for optional 2v2 team play.
 
+import { trackDuo } from "../game/duo";
 import { type Draft, produce, enableMapSet } from "immer";
 
 import { DiceType } from "@gi-tcg/typings";
@@ -113,6 +115,7 @@ export interface CreateAttachmentM {
 }
 
 export interface MoveEntityM {
+  readonly duoOwner?: 0 | 1 | "shared";
   readonly type: "moveEntity";
   readonly value: EntityState;
   /** A display hint, not for applying mutation */
@@ -163,6 +166,7 @@ export const DEFAULT_VARIABLE_UPPER_BOUND = 2 ** 31 - 1;
 export const DEFAULT_VARIABLE_LOWER_BOUND = -(2 ** 31);
 
 export interface ModifyEntityVarM {
+  readonly duoReviver?: 0 | 1;
   readonly type: "modifyEntityVar";
   state: AnyState;
   readonly varName: string;
@@ -198,10 +202,11 @@ export interface ResetDiceM {
   readonly value: readonly DiceType[];
   readonly reason: ResetDiceReason;
   readonly conversionTargetHint?: DiceType;
+  readonly duoCommon?: readonly DiceType[];
 }
 
 export type PlayerFlag = {
-  [P in keyof PlayerState]: PlayerState[P] extends boolean ? P : never;
+  [P in keyof PlayerState]-?: PlayerState[P] extends boolean ? P : never;
 }[keyof PlayerState];
 
 export interface SetPlungingStatusM {
@@ -719,5 +724,6 @@ export function stringifyMutation(m: Mutation): string | null {
 }
 
 export function applyMutation(state: GameState, m: Mutation): GameState {
-  return doMutation(state, m);
+  const next = doMutation(state, m);
+  return state.players[0].duo ? trackDuo(state, next, m) : next;
 }

@@ -12,6 +12,7 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+// Modified 2026-12-31 for optional 2v2 team play.
 
 import { PlungingStatus } from "./base/state";
 import { clampVariable } from "./data/utils";
@@ -236,7 +237,15 @@ function getAllEntitiesImpl(
     try {
       activeIdx = getActiveCharacterIndex(player);
     } catch {}
-    return shiftLeft(player.characters, activeIdx);
+    const order = shiftLeft(player.characters, activeIdx);
+    if (
+      player.duo &&
+      order.length === 4 &&
+      order.every((c) => c.variables.alive)
+    ) {
+      return [order[0], order[1], order[3], order[2]];
+    }
+    return order;
   });
 
   // 先列出倒下角色区上实体

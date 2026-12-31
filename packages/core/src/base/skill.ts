@@ -12,6 +12,7 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+// Modified 2026-12-31 for optional 2v2 team play.
 
 import {
   DamageType,
@@ -254,6 +255,7 @@ export interface PlayCardInfo {
 }
 
 export interface SwitchActiveInfo {
+  readonly duoSwap?: boolean;
   readonly type: "switchActive";
   readonly who: 0 | 1;
   readonly from: CharacterState | null;
@@ -333,6 +335,7 @@ export class PlayerEventArg extends EventArg {
 
 export class ModifyRollEventArg extends PlayerEventArg {
   _fixedDice: DiceType[] = [];
+  _fixedGroups: { type: DiceType; count: number; active: boolean }[] = [];
   _extraRerollCount = 0;
   _log = "";
   fixDice(type: DiceType, count: number): void {
@@ -346,6 +349,11 @@ export class ModifyRollEventArg extends PlayerEventArg {
     this._log += `${stringifyState(
       this.caller,
     )} fix ${count} [dice:${type}].\n`;
+    this._fixedGroups.push({
+      type,
+      count,
+      active: this.caller.definition.id === 321003,
+    });
     this._fixedDice.push(...Array(count).fill(type));
   }
 

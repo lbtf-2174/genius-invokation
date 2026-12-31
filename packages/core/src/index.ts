@@ -12,8 +12,18 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+// Modified 2026-12-31 for optional 2v2 team play.
 
 import { version } from "../package.json"; /*  with { type: "json" } */
+export {
+  dealDuo,
+  mulligan,
+  focus,
+  hand,
+  personalDice,
+  withTeam,
+  type DuoIO,
+} from "./game/duo";
 export const CORE_VERSION: string = version;
 export {
   Game,

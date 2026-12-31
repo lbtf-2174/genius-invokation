@@ -12,6 +12,7 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+// Modified 2026-12-31 for optional 2v2 team play.
 
 import type { ModifyEntityVarM, Mutation } from "../base/mutation";
 import {
@@ -178,6 +179,10 @@ class PreviewSimulation {
         break;
       }
       case "declareEnd": {
+        const duo = this.state.players[who].duo;
+        if (duo && !duo.ended.some(Boolean)) {
+          break;
+        }
         this.mutate({
           type: "setPlayerFlag",
           who,

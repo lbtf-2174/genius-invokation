@@ -12,6 +12,7 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+// Modified 2026-12-31 for optional 2v2 team play.
 
 import {
   DiceType,
@@ -71,7 +72,9 @@ export interface StateMutatorConfig {
   readonly onPause: (update: StateUpdate) => Promise<void>;
 
   readonly howToSwitchHands?: (who: 0 | 1) => Promise<number[]>;
-  readonly howToReroll?: (who: 0 | 1) => Promise<number[]>;
+  readonly howToReroll?: (
+    who: 0 | 1,
+  ) => Promise<number[] | { dice: number[]; shared: number[] }>;
   readonly howToSelectCard?: (who: 0 | 1, cards: number[]) => Promise<number>;
   readonly howToSelectOption?: (
     who: 0 | 1,
@@ -116,6 +119,12 @@ export class StateMutator {
 
   get state() {
     return this._state;
+  }
+  projectDuo(state: GameState) {
+    if (!state.players.every((p) => p.duo)) {
+      throw new Error("Missing team seats");
+    }
+    this.resetState(state, []);
   }
   get logger() {
     return this.config.logger;

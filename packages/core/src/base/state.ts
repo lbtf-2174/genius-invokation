@@ -13,7 +13,9 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+// Modified 2026-12-31 for optional 2v2 team play.
 
+import type { Duo } from "../game/duo";
 import { DiceType } from "@gi-tcg/typings";
 
 import type {
@@ -168,6 +170,7 @@ export enum PlungingStatus {
 }
 
 export interface PlayerState {
+  readonly duo?: Duo;
   readonly [StateSymbol]: "player";
   readonly who: 0 | 1;
   readonly initialPile: readonly EntityDefinition[];

@@ -13,6 +13,7 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
+// Modified 2026-12-31 for optional 2v2 team play.
 
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -25,6 +26,7 @@ import { gamesRoutes } from "./games.ts";
 import { decksRoutes } from "./decks.ts";
 import { profilesRoutes } from "./profiles.ts";
 import { roomsRoutes } from "./rooms.ts";
+import { duoRoutes } from "../duo/index.mjs";
 import { metricsRoutes } from "./metrics.ts";
 import type { Services } from "../services/index.ts";
 import { handleError, NotFoundException } from "../errors.ts";
@@ -38,6 +40,7 @@ const api = new Hono()
   .route("/games", gamesRoutes)
   .route("/decks", decksRoutes)
   .route("/rooms", roomsRoutes)
+  .route("/duo", duoRoutes)
   .all("*", () => {
     throw new NotFoundException();
   });

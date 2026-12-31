@@ -13,7 +13,18 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
+// Modified 2026-12-31 for optional 2v2 team play.
 
+import {
+  focus,
+  personalDice,
+  nextSeat,
+  fixedPools,
+  seats,
+  withTeam,
+  type Seat,
+  type DuoIO,
+} from "./duo";
 import { checkDice, flip } from "@gi-tcg/utils";
 import {
   DiceType,
@@ -217,6 +228,7 @@ export interface CreateInitialStateConfig extends Writable<
 export type ErrorLevel = "strict" | "toleratePreview" | "skipPhase";
 
 export interface GameOption {
+  duo?: DuoIO;
   errorLevel: ErrorLevel;
 }
 
@@ -237,6 +249,9 @@ export class Game {
   private readonly logger: DetailLogger;
   private readonly option: GameOption;
 
+  private first: Seat = 0;
+  private nextFirst: Seat | undefined;
+  private sharedPayment: DiceType[] = [];
   private _terminated = false;
   private finishResolvers: PromiseWithResolvers<0 | 1 | null> | null = null;
 
@@ -249,6 +264,7 @@ export class Game {
   public onIoError: IoErrorHandler | null = null;
 
   constructor(initialState: GameState, option: Partial<GameOption> = {}) {
+    this.first = initialState.currentTurn;
     this.logger = new DetailLogger();
     this.option = {
       errorLevel: "strict",
@@ -609,11 +625,138 @@ export class Game {
     });
     return "roll";
   }
+
+  setDuoPayment(dice: DiceType[]) {
+    this.sharedPayment = [...dice];
+  }
+
+  private setTeam(p: PlayerState) {
+    this.mutator.projectDuo(withTeam(this.state, p.who, p));
+  }
+
+  private async rollDuo(io: DuoIO) {
+    this.nextFirst = undefined;
+    for (const p of this.state.players) {
+      const team = focus(p, p.duo!.last);
+      this.setTeam({
+        ...team,
+        dice: [],
+        duo: {
+          ...team.duo!,
+          common: [],
+          ended: [false, false],
+          other: {
+            ...team.duo!.other,
+            dice: [],
+            plungingStatus: PlungingStatus.None,
+          },
+        },
+      });
+    }
+    await this.resolveEvent("onRoundBegin", new EventArg(this.state));
+    const rolls = [];
+    for (const who of seats) {
+      const arg = new ModifyRollEventArg(this.state, who);
+      await this.resolveEvent("modifyRoll", arg);
+      const p = focus(this.state.players[who], 0);
+      const pools = fixedPools(p, arg._fixedGroups, () =>
+        this.mutator.stepRandom(),
+      );
+      const common = [DiceType.Omni, DiceType.Omni, ...p.duo!.common].slice(
+        0,
+        16,
+      );
+      for (const seat of seats) {
+        const dice = [
+          ...pools[seat],
+          ...this.mutator.randomDice(
+            6 - pools[seat].length,
+            this.players[who].config.alwaysOmni,
+          ),
+        ];
+        rolls.push({ who, seat, dice, count: 1 + arg._extraRerollCount });
+      }
+      this.setTeam({
+        ...p,
+        dice: [...rolls[who * 2].dice, ...common],
+        duo: {
+          ...p.duo!,
+          common,
+          other: { ...p.duo!.other, dice: rolls[who * 2 + 1].dice },
+        },
+      });
+    }
+    await Promise.all(
+      rolls.map(async ({ who, seat, dice, count }) => {
+        for (let i = count; i > 0; i--) {
+          const indices = await io.reroll(who, seat, dice, i);
+          if (!indices.length) {
+            break;
+          }
+          if (
+            new Set(indices).size !== indices.length ||
+            indices.some(
+              (n) => !Number.isInteger(n) || n < 0 || n >= dice.length,
+            )
+          ) {
+            throw new GiTcgIoError(who, "Invalid roll");
+          }
+          dice = dice.map((d, j) =>
+            indices.includes(j)
+              ? this.mutator.randomDice(
+                  1,
+                  this.players[who].config.alwaysOmni,
+                )[0]
+              : d,
+          );
+          const p = this.state.players[who],
+            d = p.duo!;
+          this.setTeam(
+            seat === 0
+              ? { ...p, dice: [...dice, ...d.common] }
+              : { ...p, duo: { ...d, other: { ...d.other, dice } } },
+          );
+        }
+      }),
+    );
+  }
+
+  private advance() {
+    if (!this.option.duo) {
+      this.mutate({ type: "switchTurn" });
+      return;
+    }
+    const who = this.state.currentTurn;
+    const seat = this.state.players[who].duo!.seat;
+    const next = nextSeat(this.first, who + 2 * seat, this.state.players);
+    if (next === undefined) {
+      this.first = this.nextFirst!;
+    }
+    const team = next === undefined ? this.first : ((next % 2) as Seat);
+    const positions = this.state.players.map((p) =>
+      focus(
+        p,
+        p.who === team && next !== undefined
+          ? (Math.floor(next / 2) as Seat)
+          : p.duo!.last,
+      ),
+    );
+    this.mutator.projectDuo({
+      ...this.state,
+      currentTurn: team,
+      players: [positions[0], positions[1]],
+    });
+  }
+
   private async rollPhase(): Promise<PhaseType> {
     using l = this.mutator.subLog(
       DetailLogType.Phase,
       `In roll phase (round ${this.state.roundNumber}):`,
     );
+    if (this.option.duo) {
+      await this.rollDuo(this.option.duo);
+      return "action";
+    }
     await this.resolveEvent("onRoundBegin", new EventArg(this.state));
     // onRoll event
     interface RollParams {
@@ -657,17 +800,28 @@ export class Game {
       if (this.state.roundNumber === 1) {
         await this.imOps.settleEntry(true);
       }
+      if (this.option.duo) {
+        for (const p of this.state.players) {
+          this.setTeam(focus(p, p.duo!.last));
+        }
+      }
       await this.resolveEvent("onActionPhase", new EventArg(this.state));
+      if (this.option.duo) {
+        this.setTeam(focus(this.state.players[this.state.currentTurn], 0));
+      }
     }
     const who = this.state.currentTurn;
+    const opp = flip(who);
+    if (this.option.duo) {
+      const def = this.state.players[opp];
+      this.setTeam(focus(def, def.duo!.last));
+    }
     // 使用 getter 防止状态变化后原有 player 过时的问题
     const player = () => this.state.players[who];
     const activeCh = () =>
       player().characters[getActiveCharacterIndex(player())];
     if (player().declaredEnd) {
-      this.mutate({
-        type: "switchTurn",
-      });
+      this.advance();
     } else if (player().skipNextTurn) {
       this.mutate({
         type: "setPlayerFlag",
@@ -675,14 +829,16 @@ export class Game {
         flagName: "skipNextTurn",
         value: false,
       });
-      this.mutate({
-        type: "switchTurn",
-      });
+      this.advance();
     } else {
       using l = this.mutator.subLog(
         DetailLogType.Phase,
         `In action phase (round ${this.state.roundNumber}, turn ${this.state.currentTurn}):`,
       );
+      if (this.option.duo) {
+        const d = player().duo!;
+        this.setTeam({ ...player(), duo: { ...d, last: d.seat } });
+      }
       await this.resolveEvent(
         "onBeforeAction",
         new PlayerEventArg(this.state, who),
@@ -691,7 +847,7 @@ export class Game {
         type: "setPlayerFlag",
         who,
         flagName: "canCharged",
-        value: player().dice.length % 2 === 0,
+        value: personalDice(player()).length % 2 === 0,
       });
       // A test reported that there do have a clearPhaseLog between onBeforeAction and action.
       // See packages/test/__tests__/superconduct_blessing.test.tsx involving Heizou's one
@@ -707,14 +863,41 @@ export class Game {
           )}`,
         );
         await this.resolveSkill(replacementSkill, replacementEventArg);
-        this.mutate({
-          type: "switchTurn",
-        });
+        this.advance();
       } else {
         const actions = await this.availableActions();
+        const defender = this.state.players[opp];
+        const firstCount = actions.length;
+        if (
+          defender.duo &&
+          defender.activeCharacterId !== defender.duo.other.activeCharacterId
+        ) {
+          this.setTeam(focus(defender, flip(defender.duo.seat)));
+          try {
+            actions.push(
+              ...(await this.availableActions()).filter(
+                (a) => a.type === "useSkill",
+              ),
+            );
+          } finally {
+            this.setTeam(defender);
+          }
+        }
         const { chosenActionIndex, usedDice } = await this.rpc(who, "action", {
-          action: actions.map(exposeAction),
+          action: actions.map((a, i) => {
+            const out = exposeAction(a);
+            if (defender.duo && out.action?.$case === "useSkill") {
+              out.action.value.mainDamageTargetId =
+                i < firstCount
+                  ? defender.activeCharacterId
+                  : defender.duo.other.activeCharacterId;
+            }
+            return out;
+          }),
         });
+        if (defender.duo && chosenActionIndex >= firstCount) {
+          this.setTeam(focus(defender, flip(defender.duo.seat)));
+        }
         if (chosenActionIndex < 0 || chosenActionIndex >= actions.length) {
           throw new GiTcgIoError(who, `User chosen index out of range`);
         }
@@ -788,6 +971,13 @@ export class Game {
           operatingDice.splice(idx, 1);
         }
         if (shouldConsumeDice) {
+          if (player().duo) {
+            this.setTeam({
+              ...player(),
+              duo: { ...player().duo!, payment: this.sharedPayment },
+            });
+            this.sharedPayment = [];
+          }
           this.mutate({
             type: "resetDice",
             who,
@@ -902,6 +1092,16 @@ export class Game {
               break;
             }
             case "declareEnd": {
+              const d = player().duo;
+              if (d) {
+                const ended = [...d.ended];
+                ended[d.seat] = true;
+                this.setTeam({ ...player(), duo: { ...d, ended } });
+                if (!ended.every(Boolean)) {
+                  break;
+                }
+                this.nextFirst ??= who;
+              }
               this.mutate({
                 type: "setPlayerFlag",
                 who,
@@ -921,9 +1121,7 @@ export class Game {
           );
         }
         if (!actionInfo.fast) {
-          this.mutate({
-            type: "switchTurn",
-          });
+          this.advance();
         }
       }
     }
@@ -955,7 +1153,13 @@ export class Game {
     );
     await this.resolveEvent("onEndPhase", new EventArg(this.state));
     for (const who of [this.state.currentTurn, flip(this.state.currentTurn)]) {
-      await this.imOps.drawCards(who, 2);
+      if (this.option.duo) {
+        for (const zone of [0, 1, "shared"] as const) {
+          await this.imOps.drawCards(who, 1, zone);
+        }
+      } else {
+        await this.imOps.drawCards(who, 2);
+      }
     }
     await this.resolveEvent("onRoundEnd", new EventArg(this.state));
     for (const who of [0, 1] as const) {
@@ -1056,6 +1260,10 @@ export class Game {
     // Cards & Elemental Tuning
     const defaultTunedToType = elementOfCharacter(activeCh.definition);
     for (const card of player.hands) {
+      const owner = player.duo?.owners[card.id];
+      if (owner !== undefined && owner !== player.duo!.seat) {
+        continue;
+      }
       let allTargets: InitiativeSkillEventArg[];
       const {
         disableTuning,
@@ -1124,6 +1332,9 @@ export class Game {
         );
       }
 
+      if (player.duo && owner === undefined) {
+        continue;
+      }
       result.push({
         type: "elementalTuning" as const,
         card,
@@ -1214,6 +1425,11 @@ export class Game {
       who,
       count: 0,
     });
+    if (this.state.players[who].duo) {
+      const shared = this.sharedPayment;
+      this.sharedPayment = [];
+      return { dice: diceToReroll, shared };
+    }
     return diceToReroll;
   }
 
